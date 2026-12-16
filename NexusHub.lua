@@ -1,657 +1,972 @@
---!nocheck
--- NEXUS HUB — Part 1: Core
--- Serviços, Maid, Tema, helpers
 
-local Players  = game:GetService("Players")
-local UIS      = game:GetService("UserInputService")
-local Lighting = game:GetService("Lighting")
-local TS       = game:GetService("TweenService")
-local LP       = Players.LocalPlayer
+--==================================================
+-- N1K HUB PREMIUM | PARTE 1/3
+-- CORE + INTERFACE
+-- Roblox Studio | LocalScript
+--==================================================
 
--- Maid
-local Maid = {}
-Maid.__index = Maid
-function Maid.new() return setmetatable({_t = {}}, Maid) end
-function Maid:Give(i) table.insert(self._t, i); return i end
-function Maid:Clean()
-    for i = #self._t, 1, -1 do
-        local it = table.remove(self._t, i)
-        local k = typeof(it)
-        if k == "function" then pcall(it)
-        elseif k == "RBXScriptConnection" then pcall(function() it:Disconnect() end)
-        elseif k == "Instance" then pcall(function() it:Destroy() end) end
-    end
-end
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
 
-local maid = Maid.new()
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
 
--- Theme
-local T = {
-    Bg      = Color3.fromRGB(12, 12, 20),
-    Surf    = Color3.fromRGB(20, 20, 32),
-    SurfHi  = Color3.fromRGB(28, 28, 44),
-    SurfAct = Color3.fromRGB(36, 36, 56),
-    Bdr     = Color3.fromRGB(42, 42, 64),
-    A1      = Color3.fromRGB(0, 170, 255),
-    A2      = Color3.fromRGB(160, 60, 255),
-    Txt     = Color3.fromRGB(238, 240, 250),
-    TxtDim  = Color3.fromRGB(140, 145, 170),
-    Danger  = Color3.fromRGB(255, 70, 90),
+local N1K = {}
+_G.N1K_HUB = N1K
+
+N1K.Connections = {}
+N1K.Objects = {}
+N1K.State = {
+    Open = true,
+    Running = true,
+    Minimized = false,
+    AimAssist = false,
+    ESP = false,
+    Names = false,
+    TriggerAssist = false,
+    FOV = 120
 }
 
--- Helpers
-local function Create(c, p)
-    local i = Instance.new(c)
-    if p then
-        local par = p.Parent
-        for k, v in pairs(p) do if k ~= "Parent" then i[k] = v end end
-        if par then i.Parent = par end
-    end
-    return i
-end
-
-local function Tween(i, p, d, s)
-    local t = TS:Create(i, TweenInfo.new(d or 0.2, s or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), p)
-    t:Play(); return t
-end
-
-local function Corner(p, r)
-    return Create("UICorner", {CornerRadius = r or UDim.new(0, 8), Parent = p})
-end
-
-local function Stroke(p, c, t, tr)
-    return Create("UIStroke", {
-        Color = c or T.Bdr, Thickness = t or 1, Transparency = tr or 0,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = p,
-    })
-end
-
-local function Gradient(p, r)
-    return Create("UIGradient", {
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, T.A1),
-            ColorSequenceKeypoint.new(1, T.A2),
-        }),
-        Rotation = r or 0, Parent = p,
-    })
-end
-
-local function GetHum()
-    local ch = LP.Character
-    return ch and ch:FindFirstChildOfClass("Humanoid")
-end
---!nocheck
--- NEXUS HUB — Part 2: Systems
--- Drag, State, Features, Resets
-
--- Drag
-local function Draggable(panel, area)
-    local on, s, sp = false, nil, nil
-    maid:Give(area.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1
-        or inp.UserInputType == Enum.UserInputType.Touch then
-            on = true; s = inp.Position; sp = panel.Position
-            inp.Changed:Connect(function()
-                if inp.UserInputState == Enum.UserInputState.End then on = false end
-            end)
-        end
-    end))
-    maid:Give(UIS.InputChanged:Connect(function(inp)
-        if on and (inp.UserInputType == Enum.UserInputType.MouseMovement
-        or inp.UserInputType == Enum.UserInputType.Touch) then
-            local d = inp.Position - s
-            panel.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
-        end
-    end))
-end
-
--- State
-local S = {
-    FOV = 70, TOD = 14, FB = false, FogOff = false,
-    Walk = 16, Jump = 50, InfJump = false, AutoJump = false,
+N1K.Theme = {
+    Background = Color3.fromRGB(9, 11, 20),
+    Panel = Color3.fromRGB(17, 20, 34),
+    Secondary = Color3.fromRGB(27, 31, 50),
+    Blue = Color3.fromRGB(40, 145, 255),
+    Purple = Color3.fromRGB(145, 75, 255),
+    White = Color3.fromRGB(240, 243, 255),
+    Muted = Color3.fromRGB(140, 150, 175),
+    Green = Color3.fromRGB(45, 220, 145),
+    Red = Color3.fromRGB(240, 75, 95)
 }
 
--- Features
-local F = {}
-local saved = {}
-local initialFogEnd = Lighting.FogEnd
+local Theme = N1K.Theme
 
-function F.FOV()
-    local c = workspace.CurrentCamera
-    if c then c.FieldOfView = S.FOV end
+function N1K.Connect(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(N1K.Connections, connection)
+    return connection
 end
 
-function F.TOD()
-    if not S.FB then Lighting.ClockTime = S.TOD end
-end
+function N1K.Create(class, properties, parent)
+    local object = Instance.new(class)
 
-function F.Fullbright(v)
-    if v then
-        saved = {
-            CT = Lighting.ClockTime,
-            B  = Lighting.Brightness,
-            A  = Lighting.Ambient,
-            OA = Lighting.OutdoorAmbient,
-        }
-        Lighting.ClockTime      = 14
-        Lighting.Brightness     = 3
-        Lighting.Ambient        = Color3.fromRGB(200, 200, 200)
-        Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
-    elseif saved.CT then
-        Lighting.ClockTime      = saved.CT
-        Lighting.Brightness     = saved.B
-        Lighting.Ambient        = saved.A
-        Lighting.OutdoorAmbient = saved.OA
-    end
-end
-
-function F.Fog(v)
-    Lighting.FogEnd = v and 1e5 or initialFogEnd
-end
-
-function F.Walk() local h = GetHum(); if h then h.WalkSpeed = S.Walk end end
-function F.Jump() local h = GetHum(); if h then h.JumpPower = S.Jump end end
-function F.Kill() local h = GetHum(); if h then h.Health = 0 end end
-
-function F.ApplyVisual()
-    F.FOV()
-    if S.FB then F.Fullbright(true) else F.TOD() end
-    if S.FogOff then F.Fog(true) end
-end
-
-function F.ApplyChar() F.Walk(); F.Jump() end
-
-local UI = {}
-
-function F.ResetVisuals()
-    S.FOV, S.TOD, S.FB, S.FogOff = 70, 14, false, false
-    if UI.fov then UI.fov.Set(70, true) end
-    if UI.tod then UI.tod.Set(14, true) end
-    if UI.fb  then UI.fb.Set(false, true) end
-    if UI.fog then UI.fog.Set(false, true) end
-    F.ApplyVisual()
-end
-
-function F.ResetChar()
-    S.Walk, S.Jump, S.InfJump, S.AutoJump = 16, 50, false, false
-    if UI.walk then UI.walk.Set(16, true) end
-    if UI.jump then UI.jump.Set(50, true) end
-    if UI.inf  then UI.inf.Set(false, true) end
-    if UI.auto then UI.auto.Set(false, true) end
-    F.ApplyChar()
-end
---!nocheck
--- NEXUS HUB — Part 3: Builders
--- Section, Toggle, Slider, Button
-
-local function Section(parent, title)
-    local s = Create("Frame", {
-        Size = UDim2.new(1, 0, 0, 22),
-        BackgroundTransparency = 1, Parent = parent,
-    })
-    Create("TextLabel", {
-        Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-        Text = title, TextColor3 = T.A1, Font = Enum.Font.GothamBold,
-        TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, Parent = s,
-    })
-    Gradient(Create("Frame", {
-        Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -2),
-        BackgroundColor3 = T.Bdr, BorderSizePixel = 0, Parent = s,
-    }), 0)
-    return s
-end
-
-local function Toggle(parent, opts)
-    local row = Create("Frame", {
-        Size = UDim2.new(1, 0, 0, 38),
-        BackgroundTransparency = 1, Parent = parent,
-    })
-    Create("TextLabel", {
-        Size = UDim2.new(1, -54, 1, 0), BackgroundTransparency = 1,
-        Text = opts.label, TextColor3 = T.Txt,
-        Font = Enum.Font.GothamMedium, TextSize = 13,
-        TextXAlignment = Enum.TextXAlignment.Left, Parent = row,
-    })
-    local st = opts.default or false
-    local track = Create("Frame", {
-        Size = UDim2.new(0, 40, 0, 20),
-        Position = UDim2.new(1, -40, 0.5, -10),
-        BackgroundColor3 = st and T.A1 or T.SurfHi,
-        BorderSizePixel = 0, Parent = row,
-    })
-    Corner(track, UDim.new(1, 0))
-    local thumb = Create("Frame", {
-        Size = UDim2.new(0, 14, 0, 14),
-        Position = st and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BorderSizePixel = 0, Parent = track,
-    })
-    Corner(thumb, UDim.new(1, 0))
-
-    local function set(ns, silent)
-        st = ns
-        Tween(track, {BackgroundColor3 = st and T.A1 or T.SurfHi}, 0.15)
-        Tween(thumb, {
-            Position = st and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
-        }, 0.15)
-        if not silent and opts.onChange then pcall(opts.onChange, st) end
+    for key, value in pairs(properties or {}) do
+        object[key] = value
     end
 
-    local hit = Create("TextButton", {
-        Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-        Text = "", AutoButtonColor = false, ZIndex = 3, Parent = row,
-    })
-    hit.Activated:Connect(function() set(not st, false) end)
+    object.Parent = parent
+    table.insert(N1K.Objects, object)
 
-    return {Row = row, Set = set, Get = function() return st end}
+    return object
 end
 
-local function Slider(parent, opts)
-    local row = Create("Frame", {
-        Size = UDim2.new(1, 0, 0, 50),
-        BackgroundTransparency = 1, Parent = parent,
-    })
-    Create("TextLabel", {
-        Size = UDim2.new(1, -60, 0, 16), BackgroundTransparency = 1,
-        Text = opts.label, TextColor3 = T.Txt,
-        Font = Enum.Font.GothamMedium, TextSize = 13,
-        TextXAlignment = Enum.TextXAlignment.Left, Parent = row,
-    })
-    local vl = Create("TextLabel", {
-        Size = UDim2.new(0, 60, 0, 16), Position = UDim2.new(1, -60, 0, 0),
-        BackgroundTransparency = 1, Text = "",
-        TextColor3 = T.A1, Font = Enum.Font.GothamBold, TextSize = 13,
-        TextXAlignment = Enum.TextXAlignment.Right, Parent = row,
-    })
-    local track = Create("Frame", {
-        Size = UDim2.new(1, 0, 0, 4), Position = UDim2.new(0, 0, 0, 30),
-        BackgroundColor3 = T.SurfHi, BorderSizePixel = 0, Parent = row,
-    })
-    Corner(track, UDim.new(1, 0))
-    local fill = Create("Frame", {
-        Size = UDim2.new(0, 0, 1, 0),
-        BackgroundColor3 = T.A1, BorderSizePixel = 0, Parent = track,
-    })
-    Corner(fill, UDim.new(1, 0)); Gradient(fill, 0)
-    local thumb = Create("Frame", {
-        Size = UDim2.new(0, 12, 0, 12),
-        Position = UDim2.new(0, -6, 0.5, -6),
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BorderSizePixel = 0, ZIndex = 2, Parent = track,
-    })
-    Corner(thumb, UDim.new(1, 0))
+function N1K.Tween(object, properties, duration)
+    local tween = TweenService:Create(
+        object,
+        TweenInfo.new(
+            duration or 0.2,
+            Enum.EasingStyle.Quint,
+            Enum.EasingDirection.Out
+        ),
+        properties
+    )
+    tween:Play()
+    return tween
+end
 
-    local v = opts.default or opts.min
-    local function fmt(x)
-        if opts.format then return opts.format(x) end
-        if opts.step and opts.step < 1 then return string.format("%.1f", x) end
-        return tostring(math.floor(x + 0.5))
-    end
-    local function vis()
-        local a = math.clamp((v - opts.min) / (opts.max - opts.min), 0, 1)
-        fill.Size       = UDim2.new(a, 0, 1, 0)
-        thumb.Position  = UDim2.new(a, -6, 0.5, -6)
-        vl.Text         = fmt(v)
-    end
-    local function set(nv, silent)
-        if opts.step and opts.step > 0 then
-            nv = math.floor((nv - opts.min) / opts.step + 0.5) * opts.step + opts.min
+function N1K.Round(object, radius)
+    N1K.Create("UICorner", {
+        CornerRadius = UDim.new(0, radius or 10)
+    }, object)
+end
+
+function N1K.Stroke(object, color)
+    N1K.Create("UIStroke", {
+        Color = color or Theme.Blue,
+        Thickness = 1,
+        Transparency = 0.35
+    }, object)
+end
+
+-- SCREEN
+
+local Screen = N1K.Create("ScreenGui", {
+    Name = "N1K_Premium",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+}, PlayerGui)
+
+N1K.Screen = Screen
+
+-- MAIN WINDOW
+
+local Main = N1K.Create("Frame", {
+    Name = "Main",
+    Size = UDim2.fromOffset(570, 390),
+    Position = UDim2.new(0.5, -285, 0.5, -195),
+    BackgroundColor3 = Theme.Background,
+    BorderSizePixel = 0
+}, Screen)
+
+N1K.Round(Main, 14)
+N1K.Stroke(Main, Theme.Purple)
+
+N1K.Main = Main
+
+-- HEADER
+
+local Header = N1K.Create("Frame", {
+    Size = UDim2.new(1, 0, 0, 58),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, Main)
+
+N1K.Round(Header, 12)
+
+N1K.Create("TextLabel", {
+    Position = UDim2.fromOffset(17, 5),
+    Size = UDim2.fromOffset(220, 30),
+    BackgroundTransparency = 1,
+    Text = "N1K HUB",
+    TextColor3 = Theme.White,
+    TextSize = 22,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, Header)
+
+N1K.Create("TextLabel", {
+    Position = UDim2.fromOffset(19, 34),
+    Size = UDim2.fromOffset(250, 14),
+    BackgroundTransparency = 1,
+    Text = "PREMIUM DEVELOPMENT SYSTEM",
+    TextColor3 = Theme.Muted,
+    TextSize = 9,
+    Font = Enum.Font.GothamMedium,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, Header)
+
+local Minimize = N1K.Create("TextButton", {
+    Position = UDim2.new(1, -76, 0, 14),
+    Size = UDim2.fromOffset(28, 28),
+    BackgroundColor3 = Theme.Secondary,
+    Text = "−",
+    TextColor3 = Theme.White,
+    TextSize = 19,
+    Font = Enum.Font.GothamBold
+}, Header)
+
+N1K.Round(Minimize, 7)
+
+local Close = N1K.Create("TextButton", {
+    Position = UDim2.new(1, -40, 0, 14),
+    Size = UDim2.fromOffset(28, 28),
+    BackgroundColor3 = Color3.fromRGB(80, 30, 48),
+    Text = "×",
+    TextColor3 = Theme.White,
+    TextSize = 18,
+    Font = Enum.Font.GothamBold
+}, Header)
+
+N1K.Round(Close, 7)
+
+-- SIDEBAR
+
+local Sidebar = N1K.Create("Frame", {
+    Position = UDim2.fromOffset(12, 70),
+    Size = UDim2.new(0, 145, 1, -82),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, Main)
+
+N1K.Round(Sidebar, 10)
+
+N1K.Create("UIListLayout", {
+    Padding = UDim.new(0, 9),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, Sidebar)
+
+N1K.Create("UIPadding", {
+    PaddingTop = UDim.new(0, 10),
+    PaddingLeft = UDim.new(0, 8),
+    PaddingRight = UDim.new(0, 8)
+}, Sidebar)
+
+-- CONTENT
+
+local Content = N1K.Create("Frame", {
+    Position = UDim2.fromOffset(168, 70),
+    Size = UDim2.new(1, -180, 1, -82),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, Main)
+
+N1K.Round(Content, 10)
+
+function N1K.CreateTab(name)
+    local page = N1K.Create("ScrollingFrame", {
+        Name = name,
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = Theme.Blue,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.new()
+    }, Content)
+
+    N1K.Create("UIPadding", {
+        PaddingTop = UDim.new(0, 12),
+        PaddingLeft = UDim.new(0, 12),
+        PaddingRight = UDim.new(0, 12),
+        PaddingBottom = UDim.new(0, 12)
+    }, page)
+
+    N1K.Create("UIListLayout", {
+        Padding = UDim.new(0, 9),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, page)
+
+    local button = N1K.Create("TextButton", {
+        Size = UDim2.new(1, 0, 0, 40),
+        BackgroundColor3 = Theme.Secondary,
+        Text = name,
+        TextColor3 = Theme.Muted,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        AutoButtonColor = false
+    }, Sidebar)
+
+    N1K.Round(button, 8)
+
+    N1K.Connect(button.MouseButton1Click, function()
+        for _, child in ipairs(Content:GetChildren()) do
+            if child:IsA("ScrollingFrame") then
+                child.Visible = false
+            end
         end
-        nv = math.clamp(nv, opts.min, opts.max)
-        if nv == v then return end
-        v = nv; vis()
-        if not silent and opts.onChange then pcall(opts.onChange, v) end
-    end
-    vis()
 
-    local slide = false
-    local hit = Create("TextButton", {
-        Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-        Text = "", AutoButtonColor = false, ZIndex = 3, Parent = row,
-    })
-    local function fromX(px)
-        local ok, tp, ts = pcall(function() return track.AbsolutePosition.X, track.AbsoluteSize.X end)
-        if not ok or not ts or ts <= 0 then return end
-        set(opts.min + math.clamp((px - tp) / ts, 0, 1) * (opts.max - opts.min))
-    end
-    hit.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1
-        or inp.UserInputType == Enum.UserInputType.Touch then
-            slide = true; fromX(inp.Position.X)
+        page.Visible = true
+
+        for _, child in ipairs(Sidebar:GetChildren()) do
+            if child:IsA("TextButton") then
+                N1K.Tween(child, {
+                    BackgroundColor3 = child == button
+                        and Theme.Blue or Theme.Secondary
+                })
+            end
         end
     end)
-    maid:Give(UIS.InputChanged:Connect(function(inp)
-        if slide and (inp.UserInputType == Enum.UserInputType.MouseMovement
-        or inp.UserInputType == Enum.UserInputType.Touch) then
-            fromX(inp.Position.X)
+
+    return page
+end
+
+N1K.CombatPage = N1K.CreateTab("COMBATE")
+N1K.UtilityPage = N1K.CreateTab("UTILIDADES")
+
+N1K.CombatPage.Visible = true
+N1K.UtilityPage.Visible = false
+
+-- FLOATING BUTTON
+
+local Floating = N1K.Create("TextButton", {
+    Name = "N1K_Floating",
+    Size = UDim2.fromOffset(55, 55),
+    Position = UDim2.new(0, 18, 0.5, -27),
+    BackgroundColor3 = Theme.Panel,
+    Text = "N1K",
+    TextColor3 = Theme.White,
+    TextSize = 15,
+    Font = Enum.Font.GothamBold,
+    AutoButtonColor = false
+}, Screen)
+
+N1K.Round(Floating, 18)
+N1K.Stroke(Floating, Theme.Blue)
+
+-- DRAG MAIN WINDOW
+
+local function MakeDraggable(handle, target)
+    local dragging = false
+    local startInput
+    local startPosition
+
+    N1K.Connect(handle.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            startInput = input.Position
+            startPosition = target.Position
         end
-    end))
-    maid:Give(UIS.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1
-        or inp.UserInputType == Enum.UserInputType.Touch then
-            slide = false
+    end)
+
+    N1K.Connect(UIS.InputChanged, function(input)
+        if dragging and (
+            input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch
+        ) then
+            local delta = input.Position - startInput
+
+            target.Position = UDim2.new(
+                startPosition.X.Scale,
+                startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale,
+                startPosition.Y.Offset + delta.Y
+            )
         end
-    end))
-
-    return {Row = row, Set = set, Get = function() return v end}
-end
-
-local function Button(parent, opts)
-    local b = Create("TextButton", {
-        Size = UDim2.new(1, 0, 0, 34),
-        BackgroundColor3 = opts.style == "danger" and T.Danger or T.SurfAct,
-        BorderSizePixel = 0, Text = opts.label, TextColor3 = T.Txt,
-        Font = Enum.Font.GothamBold, TextSize = 13,
-        AutoButtonColor = false, Parent = parent,
-    })
-    Corner(b, UDim.new(0, 6)); Stroke(b, T.Bdr, 1, 0.4)
-    b.MouseEnter:Connect(function()
-        Tween(b, {BackgroundColor3 = opts.style == "danger" and Color3.fromRGB(220, 60, 80) or T.A1}, 0.15)
     end)
-    b.MouseLeave:Connect(function()
-        Tween(b, {BackgroundColor3 = opts.style == "danger" and T.Danger or T.SurfAct}, 0.15)
+
+    N1K.Connect(UIS.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
     end)
-    b.Activated:Connect(function() pcall(opts.onClick) end)
-    return b
-end
---!nocheck
--- NEXUS HUB — Part 4: Main
--- Build panel, toggle button, events, cleanup
-
--- Cleanup previous run
-if getgenv and getgenv().Nexus and getgenv().Nexus.Reset then
-    pcall(getgenv().Nexus.Reset)
-end
-local old = LP.PlayerGui:FindFirstChild("NexusHub")
-if old then old:Destroy() end
-
--- Responsive size
-local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1024, 768)
-local PW = math.min(320, vp.X - 32)
-local PH = math.min(420, vp.Y - 120)
-
--- ScreenGui
-local gui = Create("ScreenGui", {
-    Name = "NexusHub", ResetOnSpawn = false,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-    IgnoreGuiInset = true, Parent = LP:WaitForChild("PlayerGui"),
-})
-
--- Panel
-local HH, TB = 40, 38
-local panel = Create("Frame", {
-    Name = "Panel",
-    Size = UDim2.new(0, PW, 0, PH),
-    Position = UDim2.new(0.5, 0, 0.5, 0),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    BackgroundColor3 = T.Bg, BorderSizePixel = 0,
-    ClipsDescendants = true, Visible = false, Parent = gui,
-})
-Corner(panel, UDim.new(0, 10))
-Stroke(panel, T.Bdr, 1, 0)
-local panelScale = Create("UIScale", {Scale = 1, Parent = panel})
-
-Gradient(Create("Frame", {
-    Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = T.A1,
-    BorderSizePixel = 0, Parent = panel,
-}), 0)
-
--- Header
-local header = Create("Frame", {
-    Size = UDim2.new(1, 0, 0, HH), BackgroundColor3 = T.Surf,
-    BorderSizePixel = 0, Parent = panel,
-})
-Create("TextLabel", {
-    Size = UDim2.new(1, -70, 1, 0), Position = UDim2.new(0, 12, 0, 0),
-    BackgroundTransparency = 1, Text = "NEXUS",
-    TextColor3 = T.Txt, Font = Enum.Font.GothamBold, TextSize = 13,
-    TextXAlignment = Enum.TextXAlignment.Left, Parent = header,
-})
-local closeBtn = Create("TextButton", {
-    Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(1, -34, 0.5, -13),
-    BackgroundColor3 = T.SurfHi, BorderSizePixel = 0,
-    Text = "×", TextColor3 = T.TxtDim, Font = Enum.Font.GothamBold,
-    TextSize = 16, AutoButtonColor = false, Parent = header,
-})
-Corner(closeBtn, UDim.new(0, 6))
-
--- Tab bar
-local tabBar = Create("Frame", {
-    Size = UDim2.new(1, 0, 0, TB), Position = UDim2.new(0, 0, 0, HH),
-    BackgroundColor3 = T.Surf, BorderSizePixel = 0, Parent = panel,
-})
-Create("Frame", {
-    Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1),
-    BackgroundColor3 = T.Bdr, BorderSizePixel = 0, Parent = tabBar,
-})
-Create("UIListLayout", {
-    FillDirection = Enum.FillDirection.Horizontal,
-    VerticalAlignment = Enum.VerticalAlignment.Center,
-    Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = tabBar,
-})
-Create("UIPadding", {PaddingLeft = UDim.new(0, 8), Parent = tabBar})
-
--- Content
-local content = Create("Frame", {
-    Size = UDim2.new(1, 0, 0, PH - HH - TB), Position = UDim2.new(0, 0, 0, HH + TB),
-    BackgroundTransparency = 1, Parent = panel,
-})
-
--- Tabs
-local tabs, active = {}, nil
-local function switch(name)
-    if active == name then return end
-    active = name
-    for n, tb in pairs(tabs) do
-        local on = n == name
-        tb.Content.Visible = on
-        Tween(tb.Button, {BackgroundColor3 = on and T.SurfAct or T.Surf}, 0.15)
-        Tween(tb.Label, {TextColor3 = on and T.A1 or T.TxtDim}, 0.15)
-        tb.Ind.Visible = on
-    end
 end
 
-local function makeTab(name, order)
-    local b = Create("TextButton", {
-        Size = UDim2.new(0, 100, 0, TB - 12),
-        BackgroundColor3 = T.Surf, BorderSizePixel = 0,
-        Text = "", AutoButtonColor = false,
-        LayoutOrder = order, Parent = tabBar,
-    })
-    Corner(b, UDim.new(0, 6))
-    local lbl = Create("TextLabel", {
-        Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-        Text = name, TextColor3 = T.TxtDim,
-        Font = Enum.Font.GothamBold, TextSize = 11, Parent = b,
-    })
-    local ind = Create("Frame", {
-        Size = UDim2.new(1, -16, 0, 2), Position = UDim2.new(0, 8, 1, -2),
-        BackgroundColor3 = T.A1, BorderSizePixel = 0,
-        Visible = false, Parent = b,
-    })
-    Gradient(ind, 0)
-    local cf = Create("ScrollingFrame", {
-        Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-        BorderSizePixel = 0, ScrollBarThickness = 3,
-        ScrollBarImageColor3 = T.Bdr, CanvasSize = UDim2.new(0, 0, 0, 0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, Parent = content,
-    })
-    Create("UIListLayout", {
-        Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = cf,
-    })
-    Create("UIPadding", {
-        PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12),
-        PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = cf,
-    })
-    b.Activated:Connect(function() switch(name) end)
-    tabs[name] = {Button = b, Label = lbl, Ind = ind, Content = cf}
-    return cf
-end
+MakeDraggable(Header, Main)
+MakeDraggable(Floating, Floating)
 
--- Tab 1: Visual
-local vc = makeTab("Visual", 1)
-Section(vc, "CÂMERA").LayoutOrder = 1
-UI.fov = Slider(vc, {
-    label = "Field of View", min = 60, max = 120, step = 1, default = S.FOV,
-    onChange = function(v) S.FOV = v; F.FOV() end,
-}); UI.fov.Row.LayoutOrder = 2
+-- MENU CONTROLLER
 
-Section(vc, "ILUMINAÇÃO").LayoutOrder = 3
-UI.tod = Slider(vc, {
-    label = "Hora do dia", min = 0, max = 24, step = 0.5, default = S.TOD,
-    format = function(v) return string.format("%.1fh", v) end,
-    onChange = function(v) S.TOD = v; if not S.FB then F.TOD() end end,
-}); UI.tod.Row.LayoutOrder = 4
+function N1K.SetMenuVisible(visible)
+    if not N1K.State.Running then return end
 
-UI.fb = Toggle(vc, {
-    label = "Fullbright", default = S.FB,
-    onChange = function(v) S.FB = v; F.Fullbright(v) end,
-}); UI.fb.Row.LayoutOrder = 5
+    N1K.State.Open = visible
 
-UI.fog = Toggle(vc, {
-    label = "Remover névoa", default = S.FogOff,
-    onChange = function(v) S.FogOff = v; F.Fog(v) end,
-}); UI.fog.Row.LayoutOrder = 6
+    if visible then
+        Main.Visible = true
+        Main.Size = UDim2.fromOffset(0, 0)
 
-Button(vc, {label = "Redefinir visuais", style = "primary", onClick = F.ResetVisuals}).LayoutOrder = 7
-
--- Tab 2: Personagem
-local cc = makeTab("Personagem", 2)
-Section(cc, "MOVIMENTO").LayoutOrder = 1
-UI.walk = Slider(cc, {
-    label = "Velocidade", min = 8, max = 100, step = 1, default = S.Walk,
-    onChange = function(v) S.Walk = v; F.Walk() end,
-}); UI.walk.Row.LayoutOrder = 2
-
-UI.jump = Slider(cc, {
-    label = "Pulo", min = 50, max = 250, step = 5, default = S.Jump,
-    onChange = function(v) S.Jump = v; F.Jump() end,
-}); UI.jump.Row.LayoutOrder = 3
-
-Section(cc, "HABILIDADES").LayoutOrder = 4
-UI.inf = Toggle(cc, {
-    label = "Pulo infinito", default = S.InfJump,
-    onChange = function(v) S.InfJump = v end,
-}); UI.inf.Row.LayoutOrder = 5
-
-UI.auto = Toggle(cc, {
-    label = "Pulo automático", default = S.AutoJump,
-    onChange = function(v) S.AutoJump = v end,
-}); UI.auto.Row.LayoutOrder = 6
-
-Section(cc, "AÇÕES").LayoutOrder = 7
-Button(cc, {label = "Respawnar", style = "danger", onClick = F.Kill}).LayoutOrder = 8
-Button(cc, {label = "Redefinir configurações", style = "primary", onClick = F.ResetChar}).LayoutOrder = 9
-
--- Floating toggle button (top-right)
-local toggleBtn = Create("TextButton", {
-    Name = "ToggleBtn",
-    Size = UDim2.new(0, 52, 0, 52),
-    Position = UDim2.new(1, -68, 0, 16),
-    BackgroundColor3 = T.A1, BorderSizePixel = 0,
-    Text = "N", TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBlack, TextSize = 24,
-    AutoButtonColor = false, Parent = gui,
-})
-Corner(toggleBtn, UDim.new(1, 0))
-Gradient(toggleBtn, 45)
-Stroke(toggleBtn, T.A2, 3, 0.45)
-local btnScale = Create("UIScale", {Scale = 1, Parent = toggleBtn})
-
--- Show/hide
-local shown = false
-local function setShown(v)
-    if shown == v then return end
-    shown = v
-    if v then
-        panel.Visible = true
-        panelScale.Scale = 0.85
-        panel.BackgroundTransparency = 1
-        Tween(panelScale, {Scale = 1}, 0.25, Enum.EasingStyle.Back)
-        Tween(panel, {BackgroundTransparency = 0}, 0.2)
+        N1K.Tween(Main, {
+            Size = UDim2.fromOffset(570, 390)
+        }, 0.25)
     else
-        Tween(panelScale, {Scale = 0.85}, 0.2)
-        Tween(panel, {BackgroundTransparency = 1}, 0.2).Completed:Connect(function()
-            if not shown then panel.Visible = false end
+        N1K.Tween(Main, {
+            Size = UDim2.fromOffset(0, 0)
+        }, 0.2)
+
+        task.delay(0.21, function()
+            if N1K.State.Running and not N1K.State.Open then
+                Main.Visible = false
+            end
         end)
     end
 end
 
-local function btnPulse()
-    Tween(btnScale, {Scale = 0.85}, 0.08)
-    task.delay(0.08, function()
-        Tween(btnScale, {Scale = 1}, 0.2, Enum.EasingStyle.Back)
-    end)
-end
-
-toggleBtn.Activated:Connect(function()
-    btnPulse()
-    setShown(not shown)
-end)
-closeBtn.Activated:Connect(function()
-    setShown(false)
+N1K.Connect(Floating.MouseButton1Click, function()
+    N1K.SetMenuVisible(not N1K.State.Open)
 end)
 
--- Drag
-Draggable(panel, header)
+N1K.Connect(Minimize.MouseButton1Click, function()
+    N1K.SetMenuVisible(false)
+end)
 
--- Default tab
-switch("Visual")
-
--- Initial apply
-F.ApplyVisual()
-F.ApplyChar()
-
--- Character respawn
-local function onChar(ch)
-    local h = ch:WaitForChild("Humanoid", 5)
-    if h then h.WalkSpeed = S.Walk; h.JumpPower = S.Jump end
-end
-maid:Give(LP.CharacterAdded:Connect(onChar))
-if LP.Character then task.spawn(onChar, LP.Character) end
-
--- Camera tracking
-maid:Give(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-    task.defer(function()
-        local c = workspace.CurrentCamera
-        if c then c.FieldOfView = S.FOV end
-    end)
-end))
-
--- Infinite jump
-maid:Give(UIS.JumpRequest:Connect(function()
-    if not S.InfJump then return end
-    local h = GetHum(); if not h then return end
-    local r = h.RootPart
-    if r then
-        r.Velocity = Vector3.new(
-            r.Velocity.X,
-            math.max(r.Velocity.Y, h.JumpPower),
-            r.Velocity.Z
-        )
+N1K.Connect(Close.MouseButton1Click, function()
+    if N1K.Shutdown then
+        N1K.Shutdown()
+    else
+        N1K.State.Running = false
+        Screen:Destroy()
     end
-end))
+end)
 
--- Auto jump
-local autoOn = true
-task.spawn(function()
-    while autoOn do
-        task.wait(0.15)
-        if S.AutoJump then
-            local h = GetHum()
-            if h and h.Health > 0 then h.Jump = true end
+N1K.Connect(UIS.InputBegan, function(input, processed)
+    if processed then return end
+
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        N1K.SetMenuVisible(not N1K.State.Open)
+    end
+end)
+
+print("[N1K] Parte 1 carregada.")
+--==================================================
+-- N1K HUB PREMIUM | PARTE 2/3
+-- COMBAT + TRAINING SYSTEMS
+--==================================================
+
+local N1K = _G.N1K_HUB
+assert(N1K and N1K.State.Running, "Execute a Parte 1 primeiro.")
+
+local Players = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+
+local Player = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Theme = N1K.Theme
+local State = N1K.State
+
+local ESPObjects = {}
+local CurrentTarget = nil
+local CombatConnection = nil
+
+-- UI SECTION
+
+local function Section(parent, text)
+    N1K.Create("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 27),
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = Theme.Blue,
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, parent)
+end
+
+-- TOGGLE COMPONENT
+
+local function Toggle(parent, title, key, callback)
+    local frame = N1K.Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 43),
+        BackgroundColor3 = Theme.Secondary,
+        BorderSizePixel = 0
+    }, parent)
+
+    N1K.Round(frame, 8)
+
+    N1K.Create("TextLabel", {
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -95, 1, 0),
+        BackgroundTransparency = 1,
+        Text = title,
+        TextColor3 = Theme.White,
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, frame)
+
+    local button = N1K.Create("TextButton", {
+        Position = UDim2.new(1, -72, 0.5, -12),
+        Size = UDim2.fromOffset(60, 24),
+        BackgroundColor3 = Theme.Red,
+        Text = "OFF",
+        TextColor3 = Theme.White,
+        TextSize = 10,
+        Font = Enum.Font.GothamBold,
+        AutoButtonColor = false
+    }, frame)
+
+    N1K.Round(button, 7)
+
+    local function Refresh()
+        local enabled = State[key] == true
+
+        button.Text = enabled and "ON" or "OFF"
+
+        N1K.Tween(button, {
+            BackgroundColor3 = enabled and Theme.Green or Theme.Red
+        }, 0.15)
+
+        if callback then callback(enabled) end
+    end
+
+    N1K.Connect(button.MouseButton1Click, function()
+        State[key] = not State[key]
+        Refresh()
+    end)
+
+    Refresh()
+end
+
+-- SLIDER COMPONENT
+
+local function Slider(parent, title, key, minimum, maximum)
+    local frame = N1K.Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 65),
+        BackgroundColor3 = Theme.Secondary,
+        BorderSizePixel = 0
+    }, parent)
+
+    N1K.Round(frame, 8)
+
+    local label = N1K.Create("TextLabel", {
+        Position = UDim2.fromOffset(12, 5),
+        Size = UDim2.new(1, -24, 0, 22),
+        BackgroundTransparency = 1,
+        TextColor3 = Theme.White,
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, frame)
+
+    local bar = N1K.Create("Frame", {
+        Position = UDim2.fromOffset(12, 39),
+        Size = UDim2.new(1, -24, 0, 7),
+        BackgroundColor3 = Theme.Background,
+        BorderSizePixel = 0
+    }, frame)
+
+    N1K.Round(bar, 5)
+
+    local fill = N1K.Create("Frame", {
+        Size = UDim2.fromScale(0, 1),
+        BackgroundColor3 = Theme.Blue,
+        BorderSizePixel = 0
+    }, bar)
+
+    N1K.Round(fill, 5)
+
+    local knob = N1K.Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0, 0.5),
+        Size = UDim2.fromOffset(13, 13),
+        BackgroundColor3 = Theme.White,
+        BorderSizePixel = 0
+    }, bar)
+
+    N1K.Round(knob, 10)
+
+    local dragging = false
+
+    local function SetValue(value)
+        value = math.clamp(value, minimum, maximum)
+        value = math.floor(value)
+
+        State[key] = value
+
+        local alpha = (value - minimum) / (maximum - minimum)
+
+        fill.Size = UDim2.fromScale(alpha, 1)
+        knob.Position = UDim2.fromScale(alpha, 0.5)
+        label.Text = title .. ": " .. value
+    end
+
+    local function Update(input)
+        local alpha = math.clamp(
+            (input.Position.X - bar.AbsolutePosition.X)
+            / bar.AbsoluteSize.X,
+            0, 1
+        )
+
+        SetValue(minimum + alpha * (maximum - minimum))
+    end
+
+    N1K.Connect(bar.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            Update(input)
+        end
+    end)
+
+    N1K.Connect(UIS.InputChanged, function(input)
+        if dragging and (
+            input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch
+        ) then
+            Update(input)
+        end
+    end)
+
+    N1K.Connect(UIS.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    SetValue(State[key] or minimum)
+end
+
+-- COMBAT CONTROLS
+
+Section(N1K.CombatPage, "SISTEMAS DE TREINAMENTO")
+
+Toggle(N1K.CombatPage, "Assistência de mira NPC", "AimAssist")
+Toggle(N1K.CombatPage, "ESP Box", "ESP")
+Toggle(N1K.CombatPage, "Nomes dos alvos", "Names")
+Toggle(N1K.CombatPage, "Indicador de alvo", "TriggerAssist")
+
+Slider(N1K.CombatPage, "Raio FOV", "FOV", 30, 300)
+
+-- FOV CIRCLE
+
+local Circle = N1K.Create("Frame", {
+    Name = "N1K_FOV",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(State.FOV * 2, State.FOV * 2),
+    BackgroundTransparency = 1,
+    Visible = true
+}, N1K.Screen)
+
+N1K.Round(Circle, 500)
+
+local CircleStroke = N1K.Create("UIStroke", {
+    Color = Theme.Blue,
+    Thickness = 1.5,
+    Transparency = 0.2
+}, Circle)
+
+-- VISUAL TARGET INDICATOR
+
+local Indicator = N1K.Create("TextLabel", {
+    Name = "N1K_TargetIndicator",
+    AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0, 20),
+    Size = UDim2.fromOffset(220, 30),
+    BackgroundColor3 = Theme.Panel,
+    BackgroundTransparency = 0.1,
+    Text = "NENHUM ALVO",
+    TextColor3 = Theme.Muted,
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    Visible = false
+}, N1K.Screen)
+
+N1K.Round(Indicator, 8)
+N1K.Stroke(Indicator, Theme.Blue)
+
+-- NPC VALIDATION
+
+local function GetNPCs()
+    local result = {}
+
+    for _, npc in ipairs(CollectionService:GetTagged("N1K_Target")) do
+        if npc:IsA("Model") and npc ~= Player.Character then
+            local humanoid = npc:FindFirstChildOfClass("Humanoid")
+            local root = npc:FindFirstChild("HumanoidRootPart")
+            local head = npc:FindFirstChild("Head")
+
+            if humanoid and root and head and humanoid.Health > 0 then
+                table.insert(result, npc)
+            end
+        end
+    end
+
+    return result
+end
+
+-- TARGET SELECTION
+
+local function GetBestTarget()
+    local bestTarget = nil
+    local bestDistance = State.FOV
+
+    local viewport = Camera.ViewportSize
+    local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
+
+    for _, npc in ipairs(GetNPCs()) do
+        local head = npc:FindFirstChild("Head")
+
+        if head then
+            local screenPosition, visible =
+                Camera:WorldToViewportPoint(head.Position)
+
+            if visible and screenPosition.Z > 0 then
+                local distance = (
+                    Vector2.new(screenPosition.X, screenPosition.Y)
+                    - center
+                ).Magnitude
+
+                if distance < bestDistance then
+                    bestDistance = distance
+                    bestTarget = npc
+                end
+            end
+        end
+    end
+
+    return bestTarget
+end
+
+-- ESP MANAGEMENT
+
+local function RemoveESP(npc)
+    local data = ESPObjects[npc]
+
+    if data then
+        if data.Highlight then
+            data.Highlight:Destroy()
+        end
+
+        if data.Billboard then
+            data.Billboard:Destroy()
+        end
+
+        ESPObjects[npc] = nil
+    end
+end
+
+local function CreateESP(npc)
+    if ESPObjects[npc] then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "N1K_TrainingHighlight"
+    highlight.Adornee = npc
+    highlight.FillColor = Theme.Blue
+    highlight.OutlineColor = Theme.Purple
+    highlight.FillTransparency = 0.85
+    highlight.OutlineTransparency = 0
+    highlight.Enabled = true
+    highlight.Parent = N1K.Screen
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "N1K_TargetName"
+    billboard.Adornee = npc:FindFirstChild("Head")
+    billboard.Size = UDim2.fromOffset(150, 28)
+    billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Enabled = State.Names
+    billboard.Parent = N1K.Screen
+
+    local text = Instance.new("TextLabel")
+    text.Size = UDim2.fromScale(1, 1)
+    text.BackgroundTransparency = 1
+    text.Text = npc.Name
+    text.TextColor3 = Theme.White
+    text.TextStrokeTransparency = 0.2
+    text.TextSize = 12
+    text.Font = Enum.Font.GothamBold
+    text.Parent = billboard
+
+    ESPObjects[npc] = {
+        Highlight = highlight,
+        Billboard = billboard
+    }
+end
+
+local function UpdateESP()
+    local active = {}
+
+    for _, npc in ipairs(GetNPCs()) do
+        active[npc] = true
+
+        if State.ESP then
+            CreateESP(npc)
+        end
+
+        local data = ESPObjects[npc]
+
+        if data then
+            data.Highlight.Enabled = State.ESP
+            data.Billboard.Enabled = State.Names
+        end
+    end
+
+    for npc in pairs(ESPObjects) do
+        if not active[npc] or (not State.ESP and not State.Names) then
+            RemoveESP(npc)
+        end
+    end
+end
+
+-- MAIN COMBAT UPDATE
+
+local elapsed = 0
+
+CombatConnection = N1K.Connect(RunService.RenderStepped, function(dt)
+    if not State.Running then return end
+
+    elapsed += dt
+
+    Circle.Position = UDim2.fromOffset(
+        Camera.ViewportSize.X / 2,
+        Camera.ViewportSize.Y / 2
+    )
+
+    Circle.Size = UDim2.fromOffset(
+        State.FOV * 2,
+        State.FOV * 2
+    )
+
+    Circle.Visible = State.Open
+
+    if elapsed >= 0.1 then
+        elapsed = 0
+        UpdateESP()
+    end
+
+    CurrentTarget = GetBestTarget()
+
+    if CurrentTarget then
+        Indicator.Text = "ALVO: " .. CurrentTarget.Name
+        Indicator.TextColor3 = Theme.Green
+    else
+        Indicator.Text = "NENHUM ALVO"
+        Indicator.TextColor3 = Theme.Muted
+    end
+
+    Indicator.Visible = State.TriggerAssist and State.Open
+
+    -- Assistência exclusiva para NPCs de treinamento.
+    if State.AimAssist and CurrentTarget then
+        local head = CurrentTarget:FindFirstChild("Head")
+
+        if head then
+            local desired = CFrame.lookAt(
+                Camera.CFrame.Position,
+                head.Position
+            )
+
+            Camera.CFrame = Camera.CFrame:Lerp(
+                desired,
+                math.clamp(dt * 5, 0, 1)
+            )
         end
     end
 end)
-maid:Give(function() autoOn = false end)
 
--- Cleanup
-maid:Give(function() pcall(function() gui:Destroy() end) end)
-maid:Give(LP.AncestryChanged:Connect(function(_, p)
-    if not p then maid:Clean() end
-end))
+print("[N1K] Parte 2 carregada.")
+--==================================================
+-- N1K HUB PREMIUM | PARTE 3/3
+-- UTILITIES + CLEANUP
+--==================================================
 
-getgenv = getgenv or function() return _G end
-getgenv().Nexus = {Panel = panel, State = S, Reset = function() maid:Clean() end}
+local N1K = _G.N1K_HUB
+assert(N1K and N1K.State.Running, "Execute as Partes 1 e 2.")
 
-print("[Nexus] Carregado.")
+local Theme = N1K.Theme
+local State = N1K.State
+
+local function Section(parent, title)
+    N1K.Create("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 27),
+        BackgroundTransparency = 1,
+        Text = title,
+        TextColor3 = Theme.Blue,
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, parent)
+end
+
+local function ActionButton(parent, title, callback)
+    local button = N1K.Create("TextButton", {
+        Size = UDim2.new(1, 0, 0, 43),
+        BackgroundColor3 = Theme.Secondary,
+        Text = title,
+        TextColor3 = Theme.White,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        AutoButtonColor = false
+    }, parent)
+
+    N1K.Round(button, 8)
+    N1K.Stroke(button, Theme.Blue)
+
+    N1K.Connect(button.MouseButton1Click, function()
+        N1K.Tween(button, {
+            BackgroundColor3 = Theme.Blue
+        }, 0.1)
+
+        task.delay(0.15, function()
+            if button.Parent then
+                N1K.Tween(button, {
+                    BackgroundColor3 = Theme.Secondary
+                }, 0.15)
+            end
+        end)
+
+        if callback then
+            callback()
+        end
+    end)
+
+    return button
+end
+
+-- UTILITIES PAGE
+
+Section(N1K.UtilityPage, "CONTROLES DO SISTEMA")
+
+ActionButton(N1K.UtilityPage, "ESCONDER / MOSTRAR MENU", function()
+    N1K.SetMenuVisible(not State.Open)
+end)
+
+ActionButton(N1K.UtilityPage, "REINICIAR CONFIGURAÇÕES", function()
+    State.AimAssist = false
+    State.ESP = false
+    State.Names = false
+    State.TriggerAssist = false
+    State.FOV = 120
+
+    -- Reinicia os controles recriando a interface.
+    -- Para aplicar todos os estados, use o botão de
+    -- reinicialização do próprio ambiente.
+    print("[N1K] Estados reiniciados.")
+end)
+
+ActionButton(N1K.UtilityPage, "DIAGNÓSTICO DO SISTEMA", function()
+    local connections = 0
+
+    for _, connection in ipairs(N1K.Connections) do
+        if connection.Connected then
+            connections += 1
+        end
+    end
+
+    print("======= N1K DIAGNOSTIC =======")
+    print("Sistema ativo:", State.Running)
+    print("Menu aberto:", State.Open)
+    print("Assistência:", State.AimAssist)
+    print("ESP:", State.ESP)
+    print("Nomes:", State.Names)
+    print("FOV:", State.FOV)
+    print("Conexões ativas:", connections)
+    print("==============================")
+end)
+
+Section(N1K.UtilityPage, "INFORMAÇÕES")
+
+local Status = N1K.Create("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 65),
+    BackgroundColor3 = Theme.Secondary,
+    Text = "N1K HUB PREMIUM\nSistema operacional\nRoblox Studio",
+    TextColor3 = Theme.Green,
+    TextSize = 12,
+    Font = Enum.Font.GothamMedium
+}, N1K.UtilityPage)
+
+N1K.Round(Status, 8)
+
+ActionButton(N1K.UtilityPage, "ENCERRAR N1K HUB", function()
+    if N1K.Shutdown then
+        N1K.Shutdown()
+    end
+end)
+
+-- SAFE SHUTDOWN
+
+function N1K.Shutdown()
+    if not State.Running then return end
+
+    State.Running = false
+    State.Open = false
+
+    -- Desconecta todos os eventos registrados.
+    for _, connection in ipairs(N1K.Connections) do
+        if connection.Connected then
+            connection:Disconnect()
+        end
+    end
+
+    table.clear(N1K.Connections)
+
+    -- Remove elementos registrados.
+    for _, object in ipairs(N1K.Objects) do
+        if object and object.Parent then
+            object:Destroy()
+        end
+    end
+
+    table.clear(N1K.Objects)
+
+    -- Remove interface inteira.
+    if N1K.Screen then
+        N1K.Screen:Destroy()
+    end
+
+    if _G.N1K_HUB == N1K then
+        _G.N1K_HUB = nil
+    end
+
+    print("[N1K] Sistema encerrado e recursos liberados.")
+end
+
+print("[N1K] Parte 3 carregada.")
+print("[N1K] HUB PREMIUM inicializado.")
